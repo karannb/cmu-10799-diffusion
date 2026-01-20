@@ -32,7 +32,7 @@ import torch
 from tqdm import tqdm
 
 from src.models import create_model_from_config
-from src.data import save_image
+from src.data import save_image, unnormalize, make_grid
 from src.methods import DDPM
 from src.utils import EMA
 
@@ -66,8 +66,12 @@ def save_samples(
         save_path: File path to save the image grid.
         num_samples: Number of samples, used to calculate grid layout.
     """
-
-    raise NotImplementedError
+    samples = unnormalize(samples)
+    if num_samples == 1:
+        save_image(samples, save_path)
+        return
+    grid = make_grid(samples, nrow=num_samples // 4)
+    save_image(grid, save_path)
 
 
 def main():
@@ -166,7 +170,7 @@ def main():
             else:
                 for i in range(samples.shape[0]):
                     img_path = os.path.join(args.output_dir, f"{sample_idx:06d}.png")
-                    save_samples(samples, img_path, 1)
+                    save_samples(samples[i], img_path, 1)
                     sample_idx += 1
 
             remaining -= batch_size
@@ -183,7 +187,7 @@ def main():
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             args.output = f"samples_{timestamp}.png"
 
-        save_samples(all_samples, args.output, nrow=8)
+        save_samples(all_samples, args.output, args.num_samples)
         print(f"Saved grid to {args.output}")
     else:
         print(f"Saved {args.num_samples} individual images to {args.output_dir}")

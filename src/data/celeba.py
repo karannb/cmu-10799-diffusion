@@ -42,7 +42,7 @@ class CelebADataset(Dataset):
 
     def __init__(
         self,
-        root: str = "./data/celeba-subset",
+        root: str = "/data/user_data/kbania/celeba",
         split: str = "train",
         image_size: int = 64,
         augment: bool = True,
@@ -243,6 +243,12 @@ class CelebADataset(Dataset):
         # if self.augment and self.split == "train":
         #     transform_list.append(...)
 
+        if self.split == "train" and self.augment:
+            # Example augmentation: random horizontal flip
+            transform_list.append(transforms.RandomHorizontalFlip())
+        transform_list.append(transforms.ToTensor())
+        transform_list.append(transforms.Lambda(lambda x: normalize(x)))
+
         return transforms.Compose(transform_list)
 
     def __len__(self) -> int:
@@ -280,7 +286,7 @@ class CelebADataset(Dataset):
 
 
 def create_dataloader(
-    root: str = "./data/celeba-subset",
+    root,
     split: str = "train",
     image_size: int = 64,
     batch_size: int = 64,
@@ -350,7 +356,7 @@ def create_dataloader_from_config(config: dict, split: str = "train") -> DataLoa
     training_config = config['training']
 
     return create_dataloader(
-        root=data_config.get('root', './data/celeba-subset'),
+        root=data_config.get('root', '/data/user_data/kbania/celeba'),
         split=split,
         image_size=data_config['image_size'],
         batch_size=training_config['batch_size'],
