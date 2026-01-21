@@ -188,7 +188,7 @@ class DDPM(BaseMethod):
             mean = x_t - self._broadcast_to_tensor(self.betas[t] / self.one_minus_alpha_bars_sqrt[t], x_t) * self.model(x_t, t)
             mean = mean / self._broadcast_to_tensor(self.alphas_sqrt[t], x_t)
         elif self.parametrization == "x0":
-            mean = self._broadcast_to_tensor(self.alpha_bars_prev[t] * self.betas[t], x_t) * self.model(x_t, t) + \
+            mean = self._broadcast_to_tensor(torch.sqrt(self.alpha_bars_prev[t]) * self.betas[t], x_t) * self.model(x_t, t) + \
                     self._broadcast_to_tensor(self.alphas_sqrt[t] * (1 - self.alpha_bars_prev[t]) , x_t) * x_t
             mean = mean / self._broadcast_to_tensor(1 - self.alpha_bars[t], x_t)
         else:
