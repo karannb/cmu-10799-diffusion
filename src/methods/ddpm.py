@@ -149,21 +149,23 @@ class DDPM(BaseMethod):
         if self.parametrization == "eps":
             loss = F.mse_loss(prediction, noise)
             # compute LPIPS
-            with torch.no_grad():
-                x_0_reconstructed = self._reconstruct_for_lpips(x_t, prediction, t).clamp(-1, 1) # clamp to valid range
-                lpips_value = self.lpips_fn(x_0_reconstructed, x_0).mean().item()
+            if kwargs.get('compute_lpips', True):
+                with torch.no_grad():
+                    x_0_reconstructed = self._reconstruct_for_lpips(x_t, prediction, t).clamp(-1, 1) # clamp to valid range
+                    lpips_value = self.lpips_fn(x_0_reconstructed, x_0).mean().item()
             mae = F.l1_loss(prediction, noise)
         elif self.parametrization == "x0":
             loss = F.mse_loss(prediction, x_0)
             # compute LPIPS
-            with torch.no_grad():
-                x_0_reconstructed = prediction.clamp(-1, 1) # clamp to valid range
-                lpips_value = self.lpips_fn(x_0_reconstructed, x_0).mean().item()
+            if kwargs.get('compute_lpips', True):
+                with torch.no_grad():
+                    x_0_reconstructed = prediction.clamp(-1, 1) # clamp to valid range
+                    lpips_value = self.lpips_fn(x_0_reconstructed, x_0).mean().item()
             mae = F.l1_loss(prediction, x_0)
         else:
             raise ValueError(f"Unknown parametrization: {self.parametrization}")
 
-        metrics = {'mse': loss.item(), 'mae': mae.item(), 'lpips': lpips_value, 'loss': loss.item()}
+        metrics = {'mse': loss.item(), 'mae': mae.item(), 'loss': loss.item(), 'lpips': lpips_value if kwargs.get('compute_lpips', True) else 0.0}
         return loss, metrics
 
     # =========================================================================
