@@ -7,8 +7,10 @@ This module contains implementations of generative modeling methods:
 
 from .base import BaseMethod
 from .ddpm import DDPM
+from .flow import FlowMatching
 
 __all__ = [
     'BaseMethod',
     'DDPM',
+    'FlowMatching',
 ]
