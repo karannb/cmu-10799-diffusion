@@ -17,7 +17,7 @@ from pathlib import Path
 
 def download_from_huggingface(
     repo_name: str = "electronickale/cmu-10799-celeba64-subset",
-    output_dir: str = "./data",
+    output_dir: str = "/data/user_data/kbania/celeba",
     split: str = "train",
 ):
     """
@@ -115,7 +115,7 @@ def main():
     parser = argparse.ArgumentParser(description='Download CelebA subset from Hugging Face')
     parser.add_argument('--repo', type=str, default='electronickale/cmu-10799-celeba64-subset',
                         help='HuggingFace repo name')
-    parser.add_argument('--output_dir', type=str, default='./data/celeba-subset',
+    parser.add_argument('--output_dir', type=str, default='/data/user_data/kbania/celeba',
                         help='Output directory')
     parser.add_argument('--split', type=str, default='train',
                         choices=['train', 'validation', 'all'],

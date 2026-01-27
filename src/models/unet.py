@@ -15,12 +15,15 @@ Architecture Overview:
     Output: (batch_size, channels, H, W)
 """
 
+import sys
+sys.path.append('.')
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typing import List, Optional, Tuple
 
-from .blocks import (
+from src.models.blocks import (
     TimestepEmbedding,
     ResBlock,
     AttentionBlock,
@@ -89,6 +92,102 @@ class UNet(nn.Module):
         
         # TODO: build your own unet architecture here
         # Pro tips: remember to take care of the time embeddings!
+        self.down_blocks = nn.ModuleList()
+        self.mid_block = nn.ModuleList()
+        self.up_blocks = nn.ModuleList()
+        self.time_embed = TimestepEmbedding(base_channels, base_channels)
+        hw = 64 # Assuming input image size is 64x64
+
+        # Input projection
+        self.input_conv = nn.Conv2d(in_channels, base_channels, kernel_size=3, padding=1)
+
+        # Track skip connection channels as we build the encoder
+        skip_channels = [base_channels]  # After input_conv
+
+        # Downsampling path
+        channels = base_channels
+        for i in range(len(channel_mult)):
+            out_ = base_channels * channel_mult[i]
+            # Residual blocks
+            for _ in range(num_res_blocks):
+                resblock = ResBlock(
+                    channels,
+                    out_, time_embed_dim=base_channels,
+                    dropout=dropout,
+                    use_scale_shift_norm=use_scale_shift_norm,
+                    )
+                self.down_blocks.append(resblock)
+                channels = out_
+
+                # Attention block
+                if hw in attention_resolutions:
+                    attn_block = AttentionBlock(channels, num_heads)
+                    self.down_blocks.append(attn_block)
+                
+                skip_channels.append(channels)
+
+            if i != len(channel_mult) - 1:
+                downsampler = Downsample(channels)
+                hw //= 2
+                skip_channels.append(channels)
+            else:
+                downsampler = nn.Identity()
+            self.down_blocks.append(downsampler)
+
+        # Middle
+        self.mid_block = nn.Sequential(
+            ResBlock(
+                channels, channels, time_embed_dim=base_channels,
+                dropout=dropout,
+                use_scale_shift_norm=use_scale_shift_norm,
+            ),
+            AttentionBlock(
+                channels,
+                num_heads,
+            ),
+            ResBlock(
+                channels, channels, time_embed_dim=base_channels,
+                dropout=dropout,
+                use_scale_shift_norm=use_scale_shift_norm,
+            ),
+        )
+
+        # Upsampling path - pop skip channels in reverse order
+        for i in reversed(range(len(channel_mult))):
+            out_ = base_channels * channel_mult[i]
+            # Residual blocks (num_res_blocks + 1 to match encoder's resblocks + downsample)
+            for _ in range(num_res_blocks + 1):
+                # Skip connection from encoder
+                skip_ch = skip_channels.pop()
+                in_ = channels + skip_ch
+                resblock = ResBlock(
+                    in_, out_, time_embed_dim=base_channels,
+                    dropout=dropout,
+                    use_scale_shift_norm=use_scale_shift_norm,
+                    )
+                self.up_blocks.append(resblock)
+                channels = out_
+
+                # Attention block
+                if hw in attention_resolutions:
+                    attn_block = AttentionBlock(channels, num_heads)
+                    self.up_blocks.append(attn_block)
+
+            # Upsample
+            if i != 0:
+                upsampler = Upsample(channels)
+                hw *= 2
+            else:
+                upsampler = nn.Identity()
+            self.up_blocks.append(upsampler)
+            channels = out_
+
+        # Final conv layer to get desired out_channels
+        self.output_conv = nn.Sequential(
+            GroupNorm32(32, base_channels),
+            nn.SiLU(),
+            nn.Conv2d(base_channels, out_channels, kernel_size=3, padding=1),
+        )
     
     def forward(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
         """
@@ -103,7 +202,46 @@ class UNet(nn.Module):
             Output tensor of shape (batch_size, out_channels, height, width)
         """
 
-        raise NotImplementedError
+        # Get time embeddings
+        t_emb = self.time_embed(t)
+
+        # Downsampling path
+        hs = []
+        h = self.input_conv(x)
+        hs.append(h)
+        for i, block in enumerate(self.down_blocks):
+            if isinstance(block, ResBlock):
+                h = block(h, t_emb)
+                if not isinstance(self.down_blocks[i + 1], AttentionBlock):
+                    hs.append(h)
+            elif isinstance(block, AttentionBlock):
+                h = block(h)
+                hs.append(h)
+            elif isinstance(block, Downsample):
+                h = block(h)
+                hs.append(h)
+
+        # Middle
+        for block in self.mid_block:
+            if isinstance(block, ResBlock):
+                h = block(h, t_emb)
+            else:  # AttentionBlock
+                h = block(h)
+
+        # Upsampling path
+        for i, block in enumerate(self.up_blocks):
+            if isinstance(block, ResBlock):
+                h = torch.cat([h, hs.pop()], dim=1)  # Skip connection
+                h = block(h, t_emb)
+            elif isinstance(block, AttentionBlock):
+                h = block(h)
+            else:  # Upsample
+                h = block(h)
+
+        # Final conv layer to get desired out_channels
+        h = self.output_conv(h)
+
+        return h
 
 
 def create_model_from_config(config: dict) -> UNet:
@@ -144,7 +282,7 @@ if __name__ == "__main__":
     model = UNet(
         in_channels=3,
         out_channels=3,
-        base_channels=128,
+        base_channels=64,
         channel_mult=(1, 2, 2, 4),
         num_res_blocks=2,
         attention_resolutions=[16, 8],

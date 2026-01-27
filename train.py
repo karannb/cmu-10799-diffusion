@@ -28,6 +28,8 @@ import sys
 import argparse
 import math
 import time
+import random
+import string
 from datetime import datetime
 from typing import Optional, Dict, Any
 
@@ -55,10 +57,20 @@ def load_config(config_path: str) -> dict:
     return config
 
 
-def setup_logging(config: dict, method_name: str) -> tuple[str, Any]:
+def generate_random_run_name(length: int = 6) -> str:
+    """Generate a random run name with lowercase letters."""
+    return ''.join(random.choices(string.ascii_lowercase, k=length))
+
+
+def setup_logging(
+    config: dict,
+    method_name: str,
+    run_name: str,
+    resume_wandb_id: Optional[str] = None,
+) -> tuple[str, Any]:
     """Set up logging directories and wandb. Returns (log_dir, wandb_run)."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_dir = os.path.join(config['logging']['dir'], f"{method_name}_{timestamp}")
+    log_dir = os.path.join(config['logging']['dir'], f"{method_name}_{run_name}_{timestamp}")
     os.makedirs(log_dir, exist_ok=True)
     os.makedirs(os.path.join(log_dir, 'samples'), exist_ok=True)
     os.makedirs(os.path.join(log_dir, 'checkpoints'), exist_ok=True)
@@ -74,15 +86,27 @@ def setup_logging(config: dict, method_name: str) -> tuple[str, Any]:
     wandb_config = config['logging'].get('wandb', {})
     if wandb_config.get('enabled', False):
         try:
-            wandb_run = wandb.init(
-                project=wandb_config.get('project', 'cmu-10799-diffusion'),
-                entity=wandb_config.get('entity', None),
-                name=f"{method_name}_{timestamp}",
-                config=config,
-                dir=log_dir,
-                tags=[method_name],
-            )
-            print(f"Weights & Biases: {wandb_run.url}")
+            if resume_wandb_id is not None:
+                # Resume existing W&B run
+                wandb_run = wandb.init(
+                    project=wandb_config.get('project', 'cmu-10799-diffusion'),
+                    entity=wandb_config.get('entity', None),
+                    id=resume_wandb_id,
+                    resume="must",
+                    dir=log_dir,
+                )
+                print(f"Resumed Weights & Biases run: {wandb_run.url}")
+            else:
+                # Start new W&B run
+                wandb_run = wandb.init(
+                    project=wandb_config.get('project', 'cmu-10799-diffusion'),
+                    entity=wandb_config.get('entity', None),
+                    name=f"{method_name}_{run_name}_{timestamp}",
+                    config=config,
+                    dir=log_dir,
+                    tags=[method_name, run_name],
+                )
+                print(f"Weights & Biases: {wandb_run.url}")
         except ImportError:
             print("Warning: wandb not installed. Install with: pip install wandb")
         except Exception as e:
@@ -160,6 +184,7 @@ def save_checkpoint(
     scaler: GradScaler,
     step: int,
     config: dict,
+    wandb_run_id: Optional[str] = None,
 ):
     """Save training checkpoint."""
     model_to_save = unwrap_model(model)
@@ -172,8 +197,19 @@ def save_checkpoint(
     }
     if ema is not None:
         checkpoint['ema'] = ema.state_dict()
+    if wandb_run_id is not None:
+        checkpoint['wandb_run_id'] = wandb_run_id
     torch.save(checkpoint, path)
     print(f"Saved checkpoint to {path}")
+
+
+def peek_checkpoint_metadata(path: str) -> dict:
+    """Peek at checkpoint to get metadata without loading full state."""
+    checkpoint = torch.load(path, map_location='cpu', weights_only=False)
+    return {
+        'step': checkpoint.get('step', 0),
+        'wandb_run_id': checkpoint.get('wandb_run_id', None),
+    }
 
 
 def load_checkpoint(
@@ -239,6 +275,11 @@ def generate_samples(
 
     samples = None
     # TODO: sample with your method.sample()
+    samples = method.sample(
+        batch_size=num_samples,
+        image_shape=image_shape,
+        **sampling_kwargs
+    )
 
     if use_ema:
         ema.restore()
@@ -260,13 +301,15 @@ def save_samples(
         save_path: File path to save the image grid.
         num_samples: Number of samples, used to calculate grid layout.
     """
-
-    raise NotImplementedError
+    samples = unnormalize(samples)
+    nrow = num_samples // 4 # 4 per row
+    save_image(samples, save_path, nrow=nrow)
 
 
 def train(
     method_name: str,
     config: dict,
+    run_name: str,
     resume_path: Optional[str] = None,
     overfit_single_batch: bool = False,
 ):
@@ -411,11 +454,22 @@ def train(
     device_type = 'cuda' if device.type == 'cuda' else 'cpu'
     scaler = GradScaler(device_type, enabled=config['infrastructure']['mixed_precision'])
 
+    # Peek at checkpoint for wandb run ID if resuming
+    resume_wandb_id = None
+    if resume_path is not None and is_main_process:
+        try:
+            checkpoint_meta = peek_checkpoint_metadata(resume_path)
+            resume_wandb_id = checkpoint_meta.get('wandb_run_id')
+            if resume_wandb_id:
+                print(f"Found W&B run ID in checkpoint: {resume_wandb_id}")
+        except Exception as e:
+            print(f"Warning: Failed to peek checkpoint for W&B run ID: {e}")
+
     # Setup logging
     log_dir = None
     wandb_run = None
     if is_main_process:
-        log_dir, wandb_run = setup_logging(config, method_name)
+        log_dir, wandb_run = setup_logging(config, method_name, run_name, resume_wandb_id)
 
     # Log model info to wandb
     if is_main_process and wandb_run is not None:
@@ -626,7 +680,8 @@ def train(
         if (step + 1) % save_every == 0:
             if is_main_process:
                 checkpoint_path = os.path.join(log_dir, 'checkpoints', f'{method_name}_{step + 1:07d}.pt')
-                save_checkpoint(checkpoint_path, model, optimizer, ema, scaler, step + 1, config)
+                wandb_run_id = wandb_run.id if wandb_run is not None else None
+                save_checkpoint(checkpoint_path, model, optimizer, ema, scaler, step + 1, config, wandb_run_id)
 
             # Barrier to synchronize all processes after checkpoint save
             if is_distributed:
@@ -635,7 +690,8 @@ def train(
     # Save final checkpoint
     if is_main_process:
         final_path = os.path.join(log_dir, 'checkpoints', f'{method_name}_final.pt')
-        save_checkpoint(final_path, model, optimizer, ema, scaler, num_iterations, config)
+        wandb_run_id = wandb_run.id if wandb_run is not None else None
+        save_checkpoint(final_path, model, optimizer, ema, scaler, num_iterations, config, wandb_run_id)
 
         print("\nTraining complete!")
         print(f"Final checkpoint: {final_path}")
@@ -666,8 +722,14 @@ def main():
                        help='Path to checkpoint to resume from')
     parser.add_argument('--overfit-single-batch', action='store_true',
                        help='DEBUG MODE: Train on a single batch repeatedly to verify model can overfit')
+    parser.add_argument('--run-name', type=str, default=None,
+                       help='Run name prefix for logging directory (default: random 6-char string)')
 
     args = parser.parse_args()
+
+    # Generate run name if not provided
+    run_name = args.run_name if args.run_name else generate_random_run_name()
+    print(f"Run name: {run_name}")
 
     # Load config
     config = load_config(args.config)
@@ -680,6 +742,7 @@ def main():
     train(
         method_name=args.method,
         config=config,
+        run_name=run_name,
         resume_path=args.resume,
         overfit_single_batch=args.overfit_single_batch,
     )
