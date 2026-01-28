@@ -24,6 +24,7 @@ BATCH_SIZE=256
 NUM_STEPS=1000
 GENERATED_DIR=""  # Will be set based on checkpoint location
 CACHE_DIR=""      # Will be set based on checkpoint location
+CONFIG=""
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -35,6 +36,7 @@ while [[ $# -gt 0 ]]; do
         --num-samples) NUM_SAMPLES="$2"; shift 2 ;;
         --batch-size) BATCH_SIZE="$2"; shift 2 ;;
         --num-steps) NUM_STEPS="$2"; shift 2 ;;
+        --config) CONFIG="$2"; shift 2 ;;
         *) echo "Unknown option: $1"; exit 1 ;;
     esac
 done
@@ -73,6 +75,7 @@ SAMPLE_CMD="python sample.py \
     --batch_size $BATCH_SIZE"
 
 [ -n "$NUM_STEPS" ] && SAMPLE_CMD="$SAMPLE_CMD --num_steps $NUM_STEPS"
+[ -n "$CONFIG" ] && SAMPLE_CMD="$SAMPLE_CMD --config $CONFIG"
 
 eval $SAMPLE_CMD
 
