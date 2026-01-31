@@ -30,7 +30,7 @@ ddim:
   beta_end: 0.02 # float
   skip_every: 10 # int
   deterministic: false # bool
-  eta: 1.0 # float
+  eta: 0.0 # float
 sampling:
   num_steps: 100 # int
   sampler: "ddim" # for the first hw we only need ddpm sampling, this is a placeholder where you can add more options yourself later

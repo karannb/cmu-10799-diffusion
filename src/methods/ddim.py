@@ -57,14 +57,14 @@ class DDIM(DDPM):
         if num_steps == self.num_timesteps:
             self.ddim_timesteps = list(range(0, self.num_timesteps))
         else:
-            skip_every = self.num_timesteps // num_steps
-            for i in range(0, self.num_timesteps, skip_every):
+            pick_every = self.num_timesteps // num_steps
+            for i in range(0, self.num_timesteps, pick_every):
                 self.ddim_timesteps.append(i)
 
         self.num_ddim_timesteps = len(self.ddim_timesteps)
-        print(f"DDIM sampling will use {self.num_ddim_timesteps} timesteps: {self.ddim_timesteps}")
+        print(f"DDIM sampling will use {self.num_ddim_timesteps} timesteps.")
 
-    def forward_process(self, x_0, t, model_output, var, **kwargs) -> torch.Tensor:
+    def forward_process(self, x_0, t_prev, model_output, var, **kwargs) -> torch.Tensor:
         """
         Forward diffusion process for DDIM
 
@@ -76,7 +76,9 @@ class DDIM(DDPM):
         Returns:
             torch.Tensor: Noisy data at timestep t.
         """
-        alpha_bar_t_sqrt = self.alpha_bars_sqrt[t]
+        mask = t_prev < 0
+        alpha_bar_t_sqrt = self.alpha_bars_sqrt[t_prev]
+        alpha_bar_t_sqrt = torch.where(mask, torch.tensor(1.0, device=self.device), alpha_bar_t_sqrt)
         sqrt_one_minus_alpha_bar_t = torch.sqrt(1 - alpha_bar_t_sqrt ** 2 - var)
         noise = torch.randn_like(x_0)
 
@@ -96,20 +98,21 @@ class DDIM(DDPM):
             idx (int): Current timestep index.
         """
         # get the actual timestep
-        if idx == self.num_ddim_timesteps - 1:
-            time = self.num_timesteps - 1
-        else:
-            time = self.ddim_timesteps[idx + 1]
+        time = self.ddim_timesteps[idx]
 
         batch_size = x_t.shape[0]
-        t_batch = torch.full((batch_size,), time, device=self.device, dtype=torch.long)
-        t_prev_batch = torch.full((batch_size,), self.ddim_timesteps[idx], device=self.device, dtype=torch.long)
+        if idx == 0:
+            t_batch = torch.full((batch_size,), 0, device=self.device, dtype=torch.long)
+            t_prev_batch = torch.full((batch_size,), -1, device=self.device, dtype=torch.long)
+        else:
+            t_batch = torch.full((batch_size,), time, device=self.device, dtype=torch.long)
+            t_prev_batch = torch.full((batch_size,), self.ddim_timesteps[idx - 1], device=self.device, dtype=torch.long)
 
         # predict x_0
         model_output = self.model(x_t, t_batch)
         alpha_bar_t_sqrt = self.alpha_bars_sqrt[t_batch]
         one_minus_alpha_bar_t_sqrt = self.one_minus_alpha_bars_sqrt[t_batch]
-        x_0 = (x_t - self._broadcast_to_tensor(one_minus_alpha_bar_t_sqrt, x_t) * model_output) / self._broadcast_to_tensor(alpha_bar_t_sqrt, x_t)
+        x_0_hat = (x_t - self._broadcast_to_tensor(one_minus_alpha_bar_t_sqrt, x_t) * model_output) / self._broadcast_to_tensor(alpha_bar_t_sqrt, x_t)
 
         # compute variance
         if idx == 0 or self.deterministic:
@@ -117,13 +120,10 @@ class DDIM(DDPM):
         else:
             alpha_bar_t = self.alpha_bars[t_batch]
             alpha_bar_t_prev = self.alpha_bars[t_prev_batch]
-            var = self.eta * torch.sqrt((1 - alpha_bar_t_prev) / (1 - alpha_bar_t) * (1 - alpha_bar_t / alpha_bar_t_prev))
-            var = var ** 2
+            var = (self.eta ** 2) * (1 - alpha_bar_t_prev) / (1 - alpha_bar_t) * (1 - alpha_bar_t / alpha_bar_t_prev)
 
-        if idx == 0:
-            return x_0
         # get previous timestep
-        x_t = self.forward_process(x_0, t_prev_batch, model_output, var)
+        x_t = self.forward_process(x_0_hat, t_prev_batch, model_output, var)
 
         return x_t
 
