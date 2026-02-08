@@ -1,0 +1,54 @@
+data:
+  dataset: "celeba"
+  root: "/data/user_data/kbania/celeba" # Your dataset path
+  from_hub: false  # run "python download_dataset.py --output_dir YOUR_PATH" first if you want to use false here
+  repo_name: "electronickale/cmu-10799-celeba64-subset"
+  image_size: 64
+  channels: 3
+  num_workers: 4
+  pin_memory: true
+  augment: true
+
+# TODO: build your model architecture, feel free to add or exclude any of these options
+model:
+  base_channels: 64 # int
+  channel_mult: [1, 2, 2, 4] # list of int [1, 2, 2, 4]
+  num_res_blocks: 2 # TODO
+  attention_resolutions: [16, 8] # list of int
+  num_heads: 4 # int
+  dropout: 0.0 # float
+  use_scale_shift_norm: true # bool
+
+training:
+  ema_decay: 0.999 # float
+  ema_start: 1000 # int # This is the start iter to use EMA during sampling at training time, as using EMA at the beginning may not be very meaningful
+
+# TODO: your ddpm algorithm hyperparameters, feel free to add or exclude any of these options
+ddim:
+  num_timesteps: 1000 # int
+  beta_start: 0.0001 # float
+  beta_end: 0.02 # float
+  skip_every: 10 # int
+  deterministic: false # bool
+  eta: 0.0 # float
+sampling:
+  num_steps: 100 # int
+  sampler: "ddim" # for the first hw we only need ddpm sampling, this is a placeholder where you can add more options yourself later
+
+infrastructure:
+  seed: 42
+  device: "cuda"
+  num_gpus: 2 # int # 1 should be ok
+  mixed_precision: true # bool # both true and false should work
+  compile_model: false # only tested false
+
+checkpoint:
+  dir: "/data/user_data/kbania/celeba/checkpoints"
+  resume: null
+
+logging:
+  dir: "/data/user_data/kbania/celeba/logs"
+  wandb:
+    enabled: true
+    project: "cmu-10799-diffusion"
+    entity: "karannb"

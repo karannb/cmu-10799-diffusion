@@ -42,9 +42,9 @@ from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from tqdm import tqdm
 
-from src.models import UNet, create_model_from_config
+from src.models import create_model_from_config
 from src.data import create_dataloader_from_config, save_image, unnormalize
-from src.methods import DDPM
+from src.methods import DDPM, FlowMatching
 from src.utils import EMA
 
 import wandb
@@ -440,9 +440,10 @@ def train(
         print(f"Creating {method_name}...")
     if method_name == 'ddpm':
         method = DDPM.from_config(model, config, device)
+    elif method_name == 'flow_matching':
+        method = FlowMatching.from_config(model, config, device)
     else:
-        raise ValueError(f"Unknown method: {method_name}. Only 'ddpm' is currently supported.")
-
+        raise ValueError(f"Unknown method: {method_name}. Only 'ddpm' and 'flow_matching' are currently supported.")
     # Create optimizer
     optimizer = create_optimizer(model, config) # default to AdamW optimizer
 
@@ -714,8 +715,8 @@ def train(
 def main():
     parser = argparse.ArgumentParser(description='Train diffusion models')
     parser.add_argument('--method', type=str, required=True,
-                       choices=['ddpm'], # You can add more later
-                       help='Method to train (currently only ddpm is supported)')
+                       choices=['ddpm', 'flow_matching'], # You can add more later
+                       help='Method to train')
     parser.add_argument('--config', type=str, required=True,
                        help='Path to config file (e.g., configs/ddpm.yaml)')
     parser.add_argument('--resume', type=str, default=None,
