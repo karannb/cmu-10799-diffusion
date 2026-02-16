@@ -1,14 +1,12 @@
 """
-Denoising Diffusion Implicit Models (DDIM)
+Denoising Diffusion Implicit Models
+https://openreview.net/forum?id=St1giarCHLP
 """
 
-import math
-from typing import Dict, Tuple, Optional, Literal, List
+from typing import Dict, Tuple
 
 import torch
-import lpips
 import torch.nn as nn
-import torch.nn.functional as F
 
 from .ddpm import DDPM
 

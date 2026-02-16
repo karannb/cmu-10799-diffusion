@@ -5,7 +5,8 @@ This module contains the neural network architectures used for
 diffusion models and flow matching.
 """
 
-from .unet import UNet, create_model_from_config
+from .unet import UNet, create_unet_from_config
+from .edm_unet import EDMUNet, create_edm_unet_from_config
 from .blocks import (
     SinusoidalPositionalEmbedding,
     TimestepEmbedding,
@@ -19,7 +20,9 @@ from .blocks import (
 __all__ = [
     # Main model
     'UNet',
-    'create_model_from_config',
+    'create_unet_from_config',
+    'EDMUNet',
+    'create_edm_unet_from_config',
     # Building blocks
     'SinusoidalPositionalEmbedding',
     'TimestepEmbedding', 

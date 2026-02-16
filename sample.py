@@ -30,9 +30,9 @@ from datetime import datetime
 import torch
 from tqdm import tqdm
 
-from src.models import create_model_from_config
+from src.models import create_unet_from_config, create_edm_unet_from_config
 from src.data import save_image, unnormalize, make_grid
-from src.methods import DDPM, DDIM, FlowMatching
+from src.methods import DDPM, DDIM, FlowMatching, IMM
 from src.utils import EMA
 
 
@@ -46,7 +46,10 @@ def load_checkpoint(checkpoint_path: str, config_path: str, device: torch.device
             config = yaml.safe_load(f)
     
     # Create model
-    model = create_model_from_config(config).to(device)
+    if config.get('model', {}).get('use_s', False):
+        model = create_edm_unet_from_config(config).to(device)
+    else:
+        model = create_unet_from_config(config).to(device)
     model.load_state_dict(checkpoint['model'])
     
     # Create EMA and load
@@ -82,7 +85,7 @@ def main():
     parser.add_argument('--checkpoint', type=str, required=True,
                        help='Path to model checkpoint')
     parser.add_argument('--method', type=str, required=True,
-                       choices=['ddpm', 'ddim', 'flow_matching'], # You can add more later
+                       choices=['ddpm', 'ddim', 'flow_matching', 'imm'],
                        help='Method used for training')
     parser.add_argument('--config', type=str, default=None,
                        help='Path to config file (if different from checkpoint)')
@@ -132,8 +135,10 @@ def main():
         method = FlowMatching.from_config(model, config, device)
     elif args.method == 'ddim':
         method = DDIM.from_config(model, config, device)
+    elif args.method == 'imm':
+        method = IMM.from_config(model, config, device)
     else:
-        raise ValueError(f"Unknown method: {args.method}. Supported methods are 'ddpm', 'ddim', and 'flow_matching'.")
+        raise ValueError(f"Unknown method: {args.method}.")
     
     # Apply EMA weights
     if not args.no_ema:

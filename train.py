@@ -42,9 +42,9 @@ from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from tqdm import tqdm
 
-from src.models import create_model_from_config
+from src.models import create_unet_from_config, create_edm_unet_from_config
 from src.data import create_dataloader_from_config, save_image, unnormalize
-from src.methods import DDPM, FlowMatching
+from src.methods import DDPM, FlowMatching, IMM
 from src.utils import EMA
 
 import wandb
@@ -416,7 +416,10 @@ def train(
     # Create model
     if is_main_process:
         print("Creating model...")
-    base_model = create_model_from_config(config).to(device)
+    if method_name == 'imm':
+        base_model = create_edm_unet_from_config(config).to(device)
+    else:
+        base_model = create_unet_from_config(config).to(device)
 
     torch.manual_seed(seed + rank)
     if torch.cuda.is_available():
@@ -442,8 +445,10 @@ def train(
         method = DDPM.from_config(model, config, device)
     elif method_name == 'flow_matching':
         method = FlowMatching.from_config(model, config, device)
+    elif method_name == 'imm':
+        method = IMM.from_config(model, config, device)
     else:
-        raise ValueError(f"Unknown method: {method_name}. Only 'ddpm' and 'flow_matching' are currently supported.")
+        raise ValueError(f"Unknown method: {method_name}. Only 'ddpm', 'flow_matching', and 'imm' are currently supported.")
     # Create optimizer
     optimizer = create_optimizer(model, config) # default to AdamW optimizer
 
@@ -453,7 +458,11 @@ def train(
     # Create gradient scaler for mixed precision
     # Determine device type for GradScaler (cuda or cpu)
     device_type = 'cuda' if device.type == 'cuda' else 'cpu'
-    scaler = GradScaler(device_type, enabled=config['infrastructure']['mixed_precision'])
+    # IMM requires full precision (noted by authors)
+    use_mixed_precision = config['infrastructure']['mixed_precision'] and method_name != 'imm'
+    if not use_mixed_precision and config['infrastructure']['mixed_precision'] and is_main_process:
+        print("Note: Mixed precision disabled for IMM (full precision required).")
+    scaler = GradScaler(device_type, enabled=use_mixed_precision)
 
     # Peek at checkpoint for wandb run ID if resuming
     resume_wandb_id = None
@@ -580,7 +589,7 @@ def train(
         # Forward pass with mixed precision
         optimizer.zero_grad()
         
-        with autocast(device_type, enabled=config['infrastructure']['mixed_precision']):
+        with autocast(device_type, enabled=use_mixed_precision):
             loss, metrics = method.compute_loss(batch)
         
         # Backward pass
@@ -715,7 +724,7 @@ def train(
 def main():
     parser = argparse.ArgumentParser(description='Train diffusion models')
     parser.add_argument('--method', type=str, required=True,
-                       choices=['ddpm', 'flow_matching'], # You can add more later
+                       choices=['ddpm', 'flow_matching', 'imm'],
                        help='Method to train')
     parser.add_argument('--config', type=str, required=True,
                        help='Path to config file (e.g., configs/ddpm.yaml)')

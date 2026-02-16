@@ -1,9 +1,9 @@
 """
 FLow Matching
+https://openreview.net/forum?id=PqvMRDCJT9t
 """
 
-import math
-from typing import Dict, Tuple, Optional, Literal, List
+from typing import Dict, Tuple
 
 import torch
 import lpips

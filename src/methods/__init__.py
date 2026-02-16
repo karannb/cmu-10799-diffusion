@@ -9,10 +9,12 @@ from .base import BaseMethod
 from .ddpm import DDPM
 from .ddim import DDIM
 from .flow import FlowMatching
+from .imm import IMM
 
 __all__ = [
     'BaseMethod',
     'DDPM',
     'DDIM',
     'FlowMatching',
+    'IMM',
 ]
