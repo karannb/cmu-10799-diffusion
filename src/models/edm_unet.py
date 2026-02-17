@@ -54,12 +54,14 @@ class EDMUNet(nn.Module):
         dropout: float = 0.1,
         use_scale_shift_norm: bool = True,
         use_s: bool = False,
+        delta_t: bool = False,
         sigma_data: float = 0.5,
         time_scale: float = 1000.0,
     ):
         super().__init__()
 
         self.use_s = use_s
+        self.delta_t = delta_t
         self.sigma_data = sigma_data
         self.time_scale = time_scale
 
@@ -109,7 +111,10 @@ class EDMUNet(nn.Module):
         F_x = self.unet(c_in * x, c_noise_t, c_noise_s)
 
         if s is not None:
-            c_out = (-(t - s) * self.sigma_data).view(-1, 1, 1, 1)
+            if self.delta_t:
+                c_out = (-s * self.sigma_data).view(-1, 1, 1, 1)
+            else:
+                c_out = (-(t - s) * self.sigma_data).view(-1, 1, 1, 1)
         else:
             c_out = (-t * self.sigma_data).view(-1, 1, 1, 1)
 
@@ -141,6 +146,7 @@ def create_edm_unet_from_config(config: dict) -> UNet:
         dropout=model_config['dropout'],
         use_scale_shift_norm=model_config['use_scale_shift_norm'],
         use_s=model_config["use_s"],
-        sigma_data=model_config.get("sigma_data", 0.5),
-        time_scale=model_config.get("time_scale", 1000.0),
+        delta_t=model_config["delta_t"],
+        sigma_data=model_config["sigma_data"],
+        time_scale=model_config["time_scale"],
     )

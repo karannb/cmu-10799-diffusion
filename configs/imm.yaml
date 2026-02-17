@@ -19,6 +19,7 @@ model:
   use_scale_shift_norm: true
   # EDMUNet-specific
   use_s: true
+  delta_t: false
   sigma_data: 0.5
   time_scale: 1000.0
 
