@@ -459,9 +459,9 @@ def train(
     # Determine device type for GradScaler (cuda or cpu)
     device_type = 'cuda' if device.type == 'cuda' else 'cpu'
     # IMM requires full precision (noted by authors)
-    use_mixed_precision = config['infrastructure']['mixed_precision'] and method_name != 'imm'
-    if not use_mixed_precision and config['infrastructure']['mixed_precision'] and is_main_process:
-        print("Note: Mixed precision disabled for IMM (full precision required).")
+    use_mixed_precision = config['infrastructure']['mixed_precision']
+    if method_name == 'imm':
+        print("IMM w/o `use_delta_t` should not use mixed precision due to stability issues. Results are not guaranteed.")
     scaler = GradScaler(device_type, enabled=use_mixed_precision)
 
     # Peek at checkpoint for wandb run ID if resuming

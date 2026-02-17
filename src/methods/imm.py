@@ -101,11 +101,10 @@ class IMM(BaseMethod):
         Convert eta (noise-to-signal ratio) back to t for FM schedule.
         t = eta / (1 + eta)
         """
-        eta = eta.to(torch.float64)
         t = eta / (1.0 + eta)
         t = torch.nan_to_num(t, nan=1.0)
         assert t.max() <= 1.0, f"t values must be in [0, 1], but got max t = {t.max().item()}"
-        return t.to(torch.float32)
+        return t
 
     def _sample_eta(
         self,
@@ -296,9 +295,9 @@ class IMM(BaseMethod):
         eta_r = self._get_eta_r(eta_t) # (G,)
 
         # Convert from eta-space to t-space
-        t_group = self._eta_to_t(eta_t) # (G,)
-        s_group = self._eta_to_t(eta_s)
-        r_group = self._eta_to_t(eta_r)
+        t_group = self._eta_to_t(eta_t).to(x_0.dtype) # (G,)
+        s_group = self._eta_to_t(eta_s).to(x_0.dtype)
+        r_group = self._eta_to_t(eta_r).to(x_0.dtype)
 
         # ensure s <= r
         r_group = torch.maximum(r_group, s_group).clamp(min=self.t_lo)

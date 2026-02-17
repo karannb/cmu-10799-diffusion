@@ -55,7 +55,7 @@ infrastructure:
   seed: 42
   device: "cuda"
   num_gpus: 2
-  mixed_precision: false
+  mixed_precision: true
   compile_model: false
 
 checkpoint:
