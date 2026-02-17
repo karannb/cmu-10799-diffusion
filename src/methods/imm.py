@@ -46,8 +46,6 @@ class IMM(BaseMethod):
         sigma_data: float = 0.5,
         t_high: float = 0.994,
         t_lo: float = 0.006,
-        P_mean: float = -1.1,
-        P_std: float = 2.0,
     ):
         super().__init__(model, device)
 
@@ -58,17 +56,16 @@ class IMM(BaseMethod):
         self.b = b  # sigmoid gate parameter for loss weight
         self.use_delta_t = use_delta_t  # feed (t, t-s) instead of (t, s)
         self.sigma_data = sigma_data
-        self.P_mean = P_mean  # lognormal mean for eta sampling
-        self.P_std = P_std    # lognormal std for eta sampling
 
         # Noise-level boundaries
         self.t_high = t_high # max t value
         self.t_lo = t_lo # min t value
 
         # Compute eta boundaries (eta = t / (1-t) for FM schedule)
-        self.eta_high = self._eta(torch.tensor(t_high)).item()
+        self.eta_high = self._log_eta_t(torch.tensor(self.t_high, device=self.device)).exp()
         print(f"eta_high: {self.eta_high:.4f}")
-        self.eta_low = self._eta(torch.tensor(max(t_lo, 1e-10))).item()
+        self.eta_low = self._log_eta_t(torch.tensor(self.t_lo, device=self.device)).exp()
+        print(f"eta_low: {self.eta_low:.4f}")
         self.mmd_loss = MMDLoss(kernel_bandwidth)
 
     # =========================================================================
@@ -90,15 +87,13 @@ class IMM(BaseMethod):
         return m
 
     @staticmethod
-    def _eta(t: torch.Tensor) -> torch.Tensor:
+    def _log_eta_t(t: torch.Tensor) -> torch.Tensor:
         """
-        Noise-to-signal ratio for the OT interpolant.
-        eta(t) = sigma_t / alpha_t = t / (1 - t)
+        Get log eta from SNR.
         """
         t = t.to(torch.float64)
-        out = t / (1.0 - t + 1e-8)
-        t = t.to(torch.float32)
-        return out.to(torch.float32)
+        log_eta = t.log() - (1.0 - t).log()
+        return log_eta
 
     @staticmethod
     def _eta_to_t(eta: torch.Tensor) -> torch.Tensor:
@@ -109,6 +104,7 @@ class IMM(BaseMethod):
         eta = eta.to(torch.float64)
         t = eta / (1.0 + eta)
         t = torch.nan_to_num(t, nan=1.0)
+        assert t.max() <= 1.0, f"t values must be in [0, 1], but got max t = {t.max().item()}"
         return t.to(torch.float32)
 
     def _sample_eta(
@@ -145,41 +141,27 @@ class IMM(BaseMethod):
         u = torch.rand(n, device=self.device, dtype=torch.float64)
         t = u * (t_high - t_low) + t_low
 
-        # Convert back to eta-space: eta = t / (1 - t)
-        eta = self._eta(t)
+        eta = self._log_eta_t(t).exp()
 
-        return eta.to(torch.float32)
+        return eta
 
-    def _get_r(self, s: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+    def _get_eta_r(self, eta_t: torch.Tensor) -> torch.Tensor:
         """
         Compute the intermediate noise level r from (s, t).
 
         Matches the original nt_to_nr:
             u  = (eta_high - eta_low) * (1/2)^k
             eta_r = (eta_t - u).clamp(eta_low, eta_high)
-            r = eta_r / (1 + eta_r)
-            r = clamp(r, min=s)
 
         Args:
-            s: (N,) target noise level
             t: (N,) current noise level,  s < t
         Returns:
-            r: (N,) intermediate noise level,  s <= r <= t
+            eta_r: (N,) intermediate noise level,  s <= r <= t
         """
-        s = s.to(torch.float64)
-        t = t.to(torch.float64)
-
-        eta_t = self._eta(t)
-
         u = (self.eta_high - self.eta_low) * (0.5 ** self.k)
         eta_r = (eta_t - u).clamp(min=self.eta_low, max=self.eta_high)
 
-        r = eta_r / (1.0 + eta_r)
-
-        s = s.to(torch.float32)
-        r = r.to(torch.float32)
-        t = t.to(torch.float32)
-        return torch.clamp(r, min=s)
+        return eta_r
 
     def _weight(self, t: torch.Tensor) -> torch.Tensor:
         """
@@ -276,6 +258,7 @@ class IMM(BaseMethod):
             x_{t_next}: (B, C, H, W) transported samples
         """
         s_input = (t_curr - t_next) if self.use_delta_t else t_next
+        assert torch.all(s_input >= 0), "Target t_next must be less than current t_curr for valid input to model"
         return self.model(x_t, t_curr, s_input)
 
     # =========================================================================
@@ -307,16 +290,18 @@ class IMM(BaseMethod):
 
         # eta_s ~ Unifrom(eta_low, eta_t)
         eta_s = self._sample_eta(G, self.eta_low, eta_t)
-        eta_s = torch.minimum(eta_s, eta_t).clamp(min=max(self.eta_low, 1e-10))
+        eta_s = torch.minimum(eta_s, eta_t).clamp(min=self.eta_low)
 
-        # Convert from eta-space to t-space: t = eta / (1 + eta)
+        # eta_r = r(t) via the SNR mapping
+        eta_r = self._get_eta_r(eta_t) # (G,)
+
+        # Convert from eta-space to t-space
         t_group = self._eta_to_t(eta_t) # (G,)
         s_group = self._eta_to_t(eta_s)
-        s_group = torch.clamp(s_group, max=t_group - 1e-5) # ensure s < t
+        r_group = self._eta_to_t(eta_r)
 
-        r_group = self._get_r(s_group, t_group) # (G,)
-        t_lo = max(self.t_lo, 1e-5)
-        r_group = torch.maximum(r_group, s_group).clamp(min=t_lo) # ensure s <= r
+        # ensure s <= r
+        r_group = torch.maximum(r_group, s_group).clamp(min=self.t_lo)
 
         w_group = self._weight(t_group) # (G,)
         w_kernel = 1.0 / (t_group - s_group).abs() / self.sigma_data # (G,)
@@ -343,6 +328,7 @@ class IMM(BaseMethod):
         raw_model = self._unwrap_model()
         with torch.no_grad():
             s_input_target = (r - s) if self.use_delta_t else s
+            assert torch.all(s_input_target >= 0), "Target s must be less than r for valid input to model"
             f_sr = raw_model(x_r, r, s_input_target)
 
         f_st_grouped = f_st.view(G, M, *f_st.shape[1:])
@@ -413,8 +399,6 @@ class IMM(BaseMethod):
         state["sigma_data"] = self.sigma_data
         state["t_high"] = self.t_high
         state["t_lo"] = self.t_lo
-        state["P_mean"] = self.P_mean
-        state["P_std"] = self.P_std
         state["model"] = self.model.state_dict()
         return state
 
@@ -437,6 +421,4 @@ class IMM(BaseMethod):
             sigma_data=model_config.get("sigma_data", 0.5),
             t_high=imm_config.get("t_high", 0.994),
             t_lo=imm_config.get("t_lo", 0.0),
-            P_mean=imm_config.get("P_mean", -1.1),
-            P_std=imm_config.get("P_std", 2.0),
         )
