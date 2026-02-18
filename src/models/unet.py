@@ -20,8 +20,7 @@ sys.path.append('.')
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from src.models.blocks import (
     TimestepEmbedding,
@@ -189,7 +188,7 @@ class UNet(nn.Module):
             nn.Conv2d(base_channels, out_channels, kernel_size=3, padding=1),
         )
     
-    def forward(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, t: torch.Tensor, s: torch.Tensor = None) -> torch.Tensor:
         """
         TODO: Implement the forward pass of the unet
         
@@ -197,6 +196,9 @@ class UNet(nn.Module):
             x: Input tensor of shape (batch_size, in_channels, height, width)
                This is typically the noisy image x_t
             t: Timestep tensor of shape (batch_size,)
+            s: Optional second timestep tensor of shape (batch_size,)
+               Used by IMM to condition on the target noise level.
+               The embedding of s is added to the embedding of t.
 
         Returns:
             Output tensor of shape (batch_size, out_channels, height, width)
@@ -204,6 +206,8 @@ class UNet(nn.Module):
 
         # Get time embeddings
         t_emb = self.time_embed(t)
+        if s is not None:
+            t_emb = t_emb + self.time_embed(s)
 
         # Downsampling path
         hs = []
@@ -244,7 +248,7 @@ class UNet(nn.Module):
         return h
 
 
-def create_model_from_config(config: dict) -> UNet:
+def create_unet_from_config(config: dict) -> UNet:
     """
     Factory function to create a UNet from a configuration dictionary.
     

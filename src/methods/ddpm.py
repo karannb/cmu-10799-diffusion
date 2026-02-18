@@ -1,9 +1,9 @@
 """
-Denoising Diffusion Probabilistic Models (DDPM)
+Denoising Diffusion Probabilistic Models
+https://proceedings.neurips.cc/paper/2020/hash/4c5bcfec8584af0d967f1ab10179ca4b-Abstract.html
 """
 
-import math
-from typing import Dict, Tuple, Optional, Literal, List
+from typing import Dict, Tuple, Literal
 
 import torch
 import lpips
