@@ -146,7 +146,7 @@ def create_edm_unet_from_config(config: dict) -> UNet:
         dropout=model_config['dropout'],
         use_scale_shift_norm=model_config['use_scale_shift_norm'],
         use_s=model_config["use_s"],
-        delta_t=model_config["delta_t"],
+        delta_t=model_config.get("delta_t", False),
         sigma_data=model_config["sigma_data"],
         time_scale=model_config["time_scale"],
     )
